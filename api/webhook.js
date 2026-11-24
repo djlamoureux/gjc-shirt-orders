@@ -126,6 +126,14 @@ function logPrintfulFailure(cfOrderId, error) {
   console.error(`[Webhook] Printful request failed for ClickFunnels order ${cfOrderId}`, detail);
 }
 
+export function isTestOrder(order, externalId = "") {
+  const ids = [externalId, order?.id, order?.external_id]
+    .filter((value) => value != null && value !== "")
+    .map((value) => String(value));
+  // Existing signed tests use ids such as TEST-GJC-1794249757 and TEST-GJC-PATCH-1794251221.
+  return ids.some((id) => id.startsWith("TEST-"));
+}
+
 /**
  * Vercel serverless webhook for paid ClickFunnels orders.
  * Printful external_id provides durable, database-free duplicate protection.
@@ -199,25 +207,39 @@ export default async function handler(req, res) {
     if (existingOrder) {
       console.log(`[Webhook] Duplicate ClickFunnels order ${cfOrderId}; Printful order ${existingOrder.id} already exists`);
       return res.status(200).json({
-        message: "Order already fulfilled",
+        message: existingOrder.status === "draft"
+          ? "Printful draft already exists"
+          : "Printful order already exists",
         duplicate: true,
         printfulOrderId: existingOrder.id,
+        status: existingOrder.status,
+        confirmed: existingOrder.status !== "draft",
       });
     }
 
+    const confirm = !isTestOrder(order, cfOrderId) && process.env.PRINTFUL_AUTO_CONFIRM !== "false";
     const response = await axios.post(
       `${PRINTFUL_API_URL}/orders`,
       {
         external_id: cfOrderId,
         recipient: toRecipient(order),
         items: mapped.items,
+        confirm,
       },
       { headers },
     );
 
-    const printfulOrderId = response.data?.result?.id;
-    console.log(`[Webhook] ClickFunnels order ${cfOrderId} created Printful order ${printfulOrderId}`);
-    return res.status(200).json({ message: "Order fulfilled", printfulOrderId });
+    const printfulOrder = response.data?.result;
+    const printfulOrderId = printfulOrder?.id;
+    const printfulStatus = printfulOrder?.status;
+    const message = confirm ? "Printful order confirmed" : "Printful draft created";
+    console.log(`[Webhook] ClickFunnels order ${cfOrderId} created Printful order ${printfulOrderId} (${printfulStatus || (confirm ? "confirmed" : "draft")})`);
+    return res.status(200).json({
+      message,
+      printfulOrderId,
+      status: printfulStatus,
+      confirmed: confirm,
+    });
   } catch (error) {
     // Printful enforces a unique external_id. Re-check it in case a retry raced the first request.
     if (error?.response?.status === 400 || error?.response?.status === 409) {
@@ -226,9 +248,13 @@ export default async function handler(req, res) {
         if (existingOrder) {
           console.log(`[Webhook] Duplicate ClickFunnels order ${cfOrderId} reconciled to Printful order ${existingOrder.id}`);
           return res.status(200).json({
-            message: "Order already fulfilled",
+            message: existingOrder.status === "draft"
+              ? "Printful draft already exists"
+              : "Printful order already exists",
             duplicate: true,
             printfulOrderId: existingOrder.id,
+            status: existingOrder.status,
+            confirmed: existingOrder.status !== "draft",
           });
         }
       } catch (lookupError) {

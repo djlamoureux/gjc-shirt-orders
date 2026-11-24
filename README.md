@@ -30,7 +30,7 @@ Set these for **Production**, **Preview**, and **Development** in Vercel before 
 1. Push `main` to GitHub and link the repository to Vercel.
 2. Add all three environment variables in Vercel, then verify `GET https://<vercel-domain>/api/webhook` responds with `{"status":"ok"}`.
 3. Create a new ClickFunnels outgoing endpoint for `one-time-order.completed` pointing at `https://<vercel-domain>/api/webhook`. Save the displayed webhook secret immediately in Vercel as `CLICKFUNNELS_WEBHOOK_SECRET`.
-4. Send a controlled, signed ClickFunnels test request. Confirm it creates a Printful **draft** with the intended sync variant, then cancel the draft.
+4. Send a controlled, signed ClickFunnels test request whose order id starts with `TEST-` (for example `TEST-GJC-...`). Live paid orders are auto-confirmed and sent to Printful production. Ids that start with `TEST-` stay Printful **drafts**, so they are not fulfilled. Confirm the draft uses the intended sync variant, then cancel it. To temporarily disable auto-confirm for live orders too, set `PRINTFUL_AUTO_CONFIRM=false` in Vercel; that variable is a kill switch only and is not required for normal operation.
 5. Disable the old Manus endpoint only after the Vercel test is successful. Do not leave both endpoints active, because both can create fulfillment orders.
 
 ## Local validation
